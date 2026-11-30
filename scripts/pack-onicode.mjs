@@ -93,7 +93,7 @@ try {
       {
         repository: 'https://github.com/aislopware/enriched-markdown',
         commit: git('rev-parse', 'HEAD'),
-        upstreamCommit: '070099b662474bbe267b5ae55dd172e58089647d',
+        upstreamCommit: 'e6c052b948717ba19aaeabbc5dbe5207ed252b2e',
         version: pkg.version,
       },
       null,

@@ -41,6 +41,8 @@ typedef NS_ENUM(NSInteger, ENRMTableIOSItemKind) {
 /// interaction, so the long-press recognizer must not take that touch.
 @property (nonatomic, copy, nullable) BOOL (^hasLinkContextMenu)(NSString *url);
 - (nullable ENRMTableIOSItemHit *)linkAtPoint:(CGPoint)point;
+/// The link or image under a point of the grid, if any.
+- (nullable ENRMTableIOSItemHit *)itemAtPoint:(CGPoint)point;
 
 /// Lines between rows only, no outer border, and the outer columns without padding on their outer side.
 @property (nonatomic, assign) BOOL rowLinesOnly;
