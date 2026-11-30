@@ -14,7 +14,7 @@ describe("table.lines: 'rows'", () => {
 
   it('draws no outer box', () => {
     expect(styles.table.border).toBe('none');
-    expect(styles.tableWrapper.borderRadius).toBe(0);
+    expect(styles.tableFrame.borderRadius).toBe(0);
     expect(styles.tableCell.default.border).toBe('none');
     expect(styles.tableCell.default.borderBottom).toBeUndefined();
   });
