@@ -36,6 +36,7 @@ try {
   for (const entry of [
     'src',
     'lib',
+    'entry',
     'android',
     'ios',
     'common',

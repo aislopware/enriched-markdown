@@ -554,6 +554,7 @@ static const uint64_t kENRMUnknownSignature = UINT64_MAX;
   view.lineBreakStrategy = _lineBreakStrategy;
   view.dynamicProps = _dynamicBlockProps;
   view.accessibilityLabels = _accessibilityLabels;
+  view.spoilerOverlay = _spoilerOverlay;
   view.onSelectionCopy = [self selectionCopyHandler];
 
   __weak EnrichedMarkdown *weakSelf = self;
@@ -1499,6 +1500,7 @@ static void ENRMPushWritingDirection(NSArray<RCTUIView *> *segmentViews, ENRMWri
   tableView.dynamicProps = _dynamicBlockProps;
   ENRMSetWritingDirection(tableView, _writingDirectionMode, _resolvedLayoutDirection);
   tableView.accessibilityLabels = _accessibilityLabels;
+  tableView.spoilerOverlay = _spoilerOverlay;
   tableView.onSelectionCopy = [self selectionCopyHandler];
 
   __weak EnrichedMarkdown *weakSelf = self;
@@ -1981,6 +1983,10 @@ static void ENRMPushWritingDirection(NSArray<RCTUIView *> *segmentViews, ENRMWri
     for (RCTUIView *segment in _segmentViews) {
       if ([segment isKindOfClass:[EnrichedMarkdownInternalText class]]) {
         ((EnrichedMarkdownInternalText *)segment).spoilerOverlay = _spoilerOverlay;
+      } else if ([segment isKindOfClass:[ENRMBlockquoteContainerView class]]) {
+        ((ENRMBlockquoteContainerView *)segment).spoilerOverlay = _spoilerOverlay;
+      } else if ([segment isKindOfClass:[TableContainerView class]]) {
+        ((TableContainerView *)segment).spoilerOverlay = _spoilerOverlay;
       }
     }
   }
@@ -2389,6 +2395,18 @@ Class<RCTComponentViewProtocol> EnrichedMarkdownCls(void)
         return nil;
       }
 #endif
+    }
+
+    if ([segment isKindOfClass:[ENRMBlockquoteContainerView class]]) {
+      CGPoint segmentPoint = [self convertPoint:point toView:segment];
+      if (CGRectContainsPoint(segment.bounds, segmentPoint)) {
+        if ([(ENRMBlockquoteContainerView *)segment handlesTapAtPoint:segmentPoint
+                                                        includeImages:_enableImagePress
+                                                     includeTextPress:_enableTextPress]) {
+          return nil;
+        }
+        break;
+      }
     }
 
     if (![segment isKindOfClass:[EnrichedMarkdownInternalText class]]) {

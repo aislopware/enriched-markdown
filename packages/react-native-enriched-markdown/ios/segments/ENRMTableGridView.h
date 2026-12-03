@@ -3,7 +3,10 @@
 #include <TargetConditionals.h>
 #if TARGET_OS_OSX
 
+#import "ENRMSpoilerOverlayView.h"
 #import "ENRMUIKit.h"
+
+@class StyleConfig;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -22,6 +25,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Lines between rows only, no outer border, and the outer columns without padding on their outer side.
 @property (nonatomic, assign) BOOL rowLinesOnly;
+
+@property (nonatomic, strong, nullable) StyleConfig *spoilerConfig;
+@property (nonatomic, assign) ENRMSpoilerOverlay spoilerOverlay;
 
 - (void)updateWithRows:(NSArray<ENRMMacOSTableRowData *> *)rows
              columnWidths:(NSArray<NSNumber *> *)columnWidths
