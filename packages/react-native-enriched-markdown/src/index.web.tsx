@@ -69,6 +69,7 @@ export type {
   StreamingAnimation,
   StreamingFade,
   StreamingGradient,
+  TextHighlight,
 } from './types/sharedTextProps';
 export type {
   ContextMenuItem,
@@ -86,6 +87,10 @@ export type {
   LinkPressEvent,
   LinkLongPressEvent,
   ImagePressEvent,
+  RenderedTextBlock,
+  RenderedTextChangeEvent,
+  HighlightRect,
+  HighlightLayoutEvent,
   TaskListItemPressEvent,
   CopyPressEvent,
   LatexErrorEvent,

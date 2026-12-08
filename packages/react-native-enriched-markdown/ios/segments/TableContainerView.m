@@ -919,6 +919,16 @@ static void ENRMTableComputeLayout(NSArray<NSArray<TableCellData *> *> *rows, NS
   return [markdown copy];
 }
 
+- (NSString *)renderedText
+{
+  return [self buildPlainTextFromRows:NO];
+}
+
+- (NSString *)renderedTextKind
+{
+  return @"table";
+}
+
 - (NSString *)buildPlainTextFromRows:(BOOL)linksAsMarkdown
 {
   if (_rows.count == 0)
