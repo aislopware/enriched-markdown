@@ -173,6 +173,7 @@ class EnrichedMarkdownTextInputManager :
           heading = value.getBoolean("heading"),
           unorderedList = value.getBoolean("unorderedList"),
           orderedList = value.getBoolean("orderedList"),
+          blockquote = value.getBoolean("blockquote"),
         )
       }
   }
@@ -453,6 +454,10 @@ class EnrichedMarkdownTextInputManager :
     view?.toggleOrderedList()
   }
 
+  override fun toggleBlockquote(view: EnrichedMarkdownTextInputView?) {
+    view?.toggleBlockquote()
+  }
+
   override fun indentList(view: EnrichedMarkdownTextInputView?) {
     view?.indentList()
   }
@@ -477,6 +482,16 @@ class EnrichedMarkdownTextInputManager :
   ) {
     if (url != null) {
       view?.insertLinkAtCursor(text ?: url, url)
+    }
+  }
+
+  override fun insertImage(
+    view: EnrichedMarkdownTextInputView?,
+    url: String?,
+    alt: String?,
+  ) {
+    if (url != null) {
+      view?.insertImageAtCursor(url, alt.orEmpty())
     }
   }
 

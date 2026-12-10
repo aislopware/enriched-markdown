@@ -15,6 +15,8 @@ namespace Markdown::Input {
 std::vector<uint32_t> markdownEscapePositions(std::u16string_view text);
 // Whether the "&" at `at` starts "&name;", "&#123;" or "&#x1F;" before `end`.
 bool startsEntity(std::u16string_view text, size_t at, size_t end);
+// Whether the character at `at` could open or close a span.
+bool needsInlineEscape(std::u16string_view text, size_t at, size_t end);
 
 // Start offset of each line (at least one), and a line's end offset.
 std::vector<size_t> lineStartsOf(std::u16string_view text);
@@ -26,12 +28,12 @@ inline size_t lineEndOf(std::u16string_view text, const std::vector<size_t> &lin
 // with the same url), empty ranges dropped.
 std::vector<FormattingRange> normalizeFormattingRanges(std::vector<FormattingRange> ranges);
 // One block per line, sorted. A multi-line block is copied onto each line; on
-// a conflict a list item beats a heading, which beats a paragraph.
+// a conflict a list item beats a heading, which beats a quote, then a paragraph.
 std::vector<BlockRange> normalizeBlockRanges(std::u16string_view text, const std::vector<BlockRange> &blocks);
 
 // Walks md4c's AST into `result`, leaving list metadata to
 // `normalizeListMetadata`. False when the AST nests too deep.
-bool parseResultFromAst(const Markdown::MarkdownASTNode &ast, ParseResult &result);
+bool parseResultFromAst(const Markdown::MarkdownASTNode &ast, ParseResult &result, const ParseOptions &options = {});
 
 // md4c drops leading whitespace or reads it as an indented code block. To keep
 // it as text, each tab and space is swapped for a private-use stand-in before

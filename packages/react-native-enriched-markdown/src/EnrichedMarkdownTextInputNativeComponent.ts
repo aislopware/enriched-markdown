@@ -53,6 +53,15 @@ interface MarkdownTextInputStyleInternal {
     // every other spacing value in the library.
     itemSpacing: CodegenTypes.Float;
   };
+  blockquote: {
+    borderColor: ColorValue;
+    borderWidth: CodegenTypes.Float;
+    gapWidth: CodegenTypes.Float;
+    color: ColorValue;
+  };
+  inlineImage: {
+    size: CodegenTypes.Float;
+  };
 }
 
 interface TargetedEvent {
@@ -91,6 +100,7 @@ export interface OnChangeStateEvent {
   heading: { isActive: boolean; level: CodegenTypes.Int32 };
   unorderedList: { isActive: boolean; depth: CodegenTypes.Int32 };
   orderedList: { isActive: boolean; depth: CodegenTypes.Int32 };
+  blockquote: { isActive: boolean };
 }
 
 export interface OnRequestMarkdownResultEvent {
@@ -172,6 +182,7 @@ export interface MarkdownShortcutsConfigInternal {
   heading: boolean;
   unorderedList: boolean;
   orderedList: boolean;
+  blockquote: boolean;
 }
 
 export interface OnContextMenuItemPressEvent {
@@ -189,6 +200,7 @@ export interface OnContextMenuItemPressEvent {
     heading: { isActive: boolean; level: CodegenTypes.Int32 };
     unorderedList: { isActive: boolean; depth: CodegenTypes.Int32 };
     orderedList: { isActive: boolean; depth: CodegenTypes.Int32 };
+    blockquote: { isActive: boolean };
   };
 }
 
@@ -347,6 +359,7 @@ interface NativeCommands {
   ) => void;
   toggleUnorderedList: (viewRef: React.ElementRef<ComponentType>) => void;
   toggleOrderedList: (viewRef: React.ElementRef<ComponentType>) => void;
+  toggleBlockquote: (viewRef: React.ElementRef<ComponentType>) => void;
   indentList: (viewRef: React.ElementRef<ComponentType>) => void;
   outdentList: (viewRef: React.ElementRef<ComponentType>) => void;
   setLink: (viewRef: React.ElementRef<ComponentType>, url: string) => void;
@@ -356,6 +369,11 @@ interface NativeCommands {
     url: string
   ) => void;
   insertText: (viewRef: React.ElementRef<ComponentType>, text: string) => void;
+  insertImage: (
+    viewRef: React.ElementRef<ComponentType>,
+    url: string,
+    alt: string
+  ) => void;
   insertMention: (
     viewRef: React.ElementRef<ComponentType>,
     displayText: string,
@@ -393,11 +411,13 @@ export const Commands: NativeCommands = codegenNativeCommands<NativeCommands>({
     'toggleHeading',
     'toggleUnorderedList',
     'toggleOrderedList',
+    'toggleBlockquote',
     'indentList',
     'outdentList',
     'setLink',
     'insertLink',
     'insertText',
+    'insertImage',
     'insertMention',
     'startMention',
     'removeLink',

@@ -106,7 +106,11 @@ struct WalkState {
   size_t pendingBlankLines = 0;
   // Open list items whose first line has not ended yet.
   std::vector<ItemLine *> pendingItemLines;
+  int quoteDepth = 0;
+  bool afterQuote = false;
+  bool wroteQuote = false;
   bool tooDeep = false;
+  bool images = false;
 };
 
 void append(WalkState &state, std::u16string_view chunk) {
@@ -127,11 +131,62 @@ size_t blankLineCount(const MarkdownASTNode &node) {
   return count.has_value() ? static_cast<size_t>(std::max(0, *count)) : 1;
 }
 
+bool isQuoteNode(const MarkdownASTNode &node) {
+  return node.type == NodeType::Blockquote || node.type == NodeType::Admonition;
+}
+
+void addQuoteLines(WalkState &state, size_t from) {
+  for (size_t lineStart = from;;) {
+    const size_t newline = state.text.find(u'\n', lineStart);
+    BlockRange line;
+    line.type = BlockType::Blockquote;
+    line.start = static_cast<uint32_t>(lineStart);
+    line.end = static_cast<uint32_t>(newline == std::u16string::npos ? state.text.size() : newline);
+    state.blockRanges.push_back(line);
+    if (newline == std::u16string::npos) {
+      return;
+    }
+    lineStart = newline + 1;
+  }
+}
+
+void appendAltText(const MarkdownASTNode &node, std::string &alt, WalkState &state, int depth) {
+  if (depth > kMaxWalkDepth) {
+    state.tooDeep = true;
+  }
+  if (state.tooDeep) {
+    return;
+  }
+  for (const auto &child : node.children) {
+    if (child->type == NodeType::Text) {
+      alt += child->content;
+    } else if (child->type == NodeType::LineBreak || child->type == NodeType::SoftBreak) {
+      alt.push_back(' ');
+    }
+    appendAltText(*child, alt, state, depth + 1);
+  }
+}
+
 void walkNode(const MarkdownASTNode &node, WalkState &state, int listDepth, bool orderedContainer, int depth) {
   if (depth > kMaxWalkDepth) {
     state.tooDeep = true;
   }
   if (state.tooDeep) {
+    return;
+  }
+  if (state.images && node.type == NodeType::Image) {
+    FormattingRange image;
+    image.type = StyleType::Image;
+    image.start = static_cast<uint32_t>(state.text.size());
+    image.end = image.start + 1;
+    if (const std::string *url = attributeOf(node, "url")) {
+      image.url = Markdown::toUtf16(*url);
+    }
+    std::string alt;
+    appendAltText(node, alt, state, depth + 1);
+    image.alt = Markdown::toUtf16(alt);
+    append(state, std::u16string_view(&kImagePlaceholder, 1));
+    state.formattingRanges.push_back(std::move(image));
     return;
   }
   const std::optional<StyleType> styleType = styleTypeOf(node.type);
@@ -163,6 +218,14 @@ void walkNode(const MarkdownASTNode &node, WalkState &state, int listDepth, bool
   const bool isHeadingBlock = node.type == NodeType::Heading && blockLevel >= 1 && blockLevel <= 6;
   const size_t blockStartPosition = state.text.size();
 
+  const bool isQuote = isQuoteNode(node);
+  const size_t firstBlock = state.blockRanges.size();
+  if (isQuote) {
+    state.quoteDepth++;
+  } else if (state.quoteDepth == 0 && isBlockNodeType(node.type)) {
+    state.afterQuote = false;
+  }
+
   if (node.type == NodeType::Text) {
     append(state, Markdown::toUtf16(node.content));
   } else if (node.type == NodeType::LineBreak || node.type == NodeType::SoftBreak) {
@@ -175,6 +238,7 @@ void walkNode(const MarkdownASTNode &node, WalkState &state, int listDepth, bool
   const bool dropClosingNewline = node.type == NodeType::CodeBlock && !children.empty() &&
                                   children.back()->type == NodeType::Text && !children.back()->content.empty() &&
                                   children.back()->content.back() == '\n';
+  bool wroteChild = false;
   for (size_t index = 0; index < children.size(); index++) {
     const MarkdownASTNode &child = *children[index];
     if (child.type == NodeType::BlankLine) {
@@ -195,7 +259,13 @@ void walkNode(const MarkdownASTNode &node, WalkState &state, int listDepth, bool
       if (startsNestedItem) {
         state.pendingBlankLines = 0;
       }
-      if (childListDepth > 0 || !state.text.empty()) {
+      if (isQuote && !wroteChild) {
+        append(state, std::u16string(state.pendingBlankLines, u'\n'));
+      } else if (childListDepth > 0 || !state.text.empty() || state.wroteQuote) {
+        if (child.type == NodeType::Paragraph && state.afterQuote && state.quoteDepth == 0 &&
+            state.pendingBlankLines > 0) {
+          state.pendingBlankLines--;
+        }
         append(state, std::u16string(1 + state.pendingBlankLines, u'\n'));
       }
       state.pendingBlankLines = 0;
@@ -209,6 +279,27 @@ void walkNode(const MarkdownASTNode &node, WalkState &state, int listDepth, bool
     }
     if (state.tooDeep) {
       return;
+    }
+    wroteChild = true;
+  }
+
+  if (isQuote) {
+    const size_t blankLines = state.pendingBlankLines;
+    append(state, std::u16string(wroteChild ? blankLines : std::max<size_t>(blankLines, 1) - 1, u'\n'));
+    state.pendingBlankLines = 0;
+    state.wroteQuote = true;
+    if (--state.quoteDepth == 0) {
+      const size_t lastNewline = state.text.rfind(u'\n');
+      const size_t lastLine = lastNewline == std::u16string::npos || lastNewline < blockStartPosition
+                                  ? blockStartPosition
+                                  : lastNewline + 1;
+      bool lastLineTaken = !state.pendingItemLines.empty();
+      for (size_t i = firstBlock; i < state.blockRanges.size() && !lastLineTaken; i++) {
+        const BlockRange &block = state.blockRanges[i];
+        lastLineTaken = block.start == lastLine || (block.start < lastLine && block.end > lastLine);
+      }
+      addQuoteLines(state, blockStartPosition);
+      state.afterQuote = !lastLineTaken;
     }
   }
 
@@ -333,8 +424,9 @@ size_t markerEnd(const std::u16string &text, size_t at, size_t lineEnd) {
 
 } // namespace
 
-bool parseResultFromAst(const MarkdownASTNode &ast, ParseResult &result) {
+bool parseResultFromAst(const MarkdownASTNode &ast, ParseResult &result, const ParseOptions &options) {
   WalkState state;
+  state.images = options.images;
   walkNode(ast, state, 0, false, 0);
   if (state.tooDeep) {
     return false;
@@ -346,8 +438,8 @@ bool parseResultFromAst(const MarkdownASTNode &ast, ParseResult &result) {
 }
 
 // Swaps the whitespace that is text for stand-ins: all leading whitespace on a
-// line without a marker, or what follows a marker's one separator. Quote lines
-// and whitespace-only lines are left alone.
+// line without a marker, or what follows the last marker's one separator.
+// Whitespace-only lines are left alone.
 std::u16string protectLeadingWhitespace(std::u16string_view markdown, WhitespaceStandIns standIns) {
   std::u16string text(markdown);
   for (size_t lineStart = 0; lineStart <= text.size();) {
@@ -362,36 +454,34 @@ std::u16string protectLeadingWhitespace(std::u16string_view markdown, Whitespace
       matchable = text[i] != u'\r' && text[i] != u'\u2028' && text[i] != u'\u2029';
     }
     if (matchable) {
-      size_t i = lineStart;
-      while (i < lineEnd && isBlank(text[i])) {
-        i++;
-      }
-      const size_t indentEnd = i;
-      size_t contentStart = indentEnd;
-      bool structural = false;
-      if (i < lineEnd) {
-        const size_t end = markerEnd(text, i, lineEnd);
-        if (end != std::u16string::npos) {
-          contentStart = end;
-        } else if (text[i] == u'>') {
-          // A quote keeps its line as it is.
-          structural = true;
+      size_t contentStart = lineStart;
+      for (size_t i = lineStart;;) {
+        while (i < lineEnd && isBlank(text[i])) {
+          i++;
         }
-      }
-      if (!structural) {
-        size_t textStart = contentStart;
-        while (textStart < lineEnd && isBlank(text[textStart])) {
-          textStart++;
+        if (i < lineEnd && text[i] == u'>') {
+          i++;
+          if (i < lineEnd && isBlank(text[i])) {
+            i++;
+          }
+          contentStart = i;
+          continue;
         }
-        // Nothing but whitespace after the structure: a blank line stays blank.
-        if (textStart < lineEnd) {
-          if (contentStart == indentEnd) {
-            // No marker: the indent is text too.
-            swapForStandIns(text, lineStart, textStart, standIns);
-          } else {
-            swapForStandIns(text, contentStart, textStart, standIns);
+        if (i < lineEnd) {
+          const size_t end = markerEnd(text, i, lineEnd);
+          if (end != std::u16string::npos) {
+            contentStart = end;
           }
         }
+        break;
+      }
+      size_t textStart = contentStart;
+      while (textStart < lineEnd && isBlank(text[textStart])) {
+        textStart++;
+      }
+      // Nothing but whitespace after the structure: a blank line stays blank.
+      if (textStart < lineEnd) {
+        swapForStandIns(text, contentStart, textStart, standIns);
       }
     }
     lineStart = next;
@@ -433,7 +523,7 @@ std::optional<WhitespaceStandIns> chooseWhitespaceStandIns(std::u16string_view m
   return standIns;
 }
 
-ParseResult parse(std::u16string_view markdown) {
+ParseResult parse(std::u16string_view markdown, const ParseOptions &options) {
   ParseResult result;
   if (markdown.empty()) {
     return result;
@@ -457,14 +547,18 @@ ParseResult parse(std::u16string_view markdown) {
     Markdown::MD4CParser parser;
     const std::shared_ptr<MarkdownASTNode> ast = parser.parse(
         Markdown::toUtf8(standIns ? protectLeadingWhitespace(markdown, *standIns) : std::u16string(markdown)), flags);
-    if (ast && parseResultFromAst(*ast, result)) {
+    if (ast && parseResultFromAst(*ast, result, options)) {
       if (standIns) {
         restoreLeadingWhitespace(result.plainText, *standIns);
-        // A link destination can sit on an indented line.
+        // A link destination or an image's alt text can sit on an indented line.
+        const auto eraseStandIns = [&](std::u16string &text) {
+          text.erase(std::remove_if(text.begin(), text.end(),
+                                    [&](char16_t c) { return c == standIns->tab || c == standIns->space; }),
+                     text.end());
+        };
         for (FormattingRange &range : result.formattingRanges) {
-          range.url.erase(std::remove_if(range.url.begin(), range.url.end(),
-                                         [&](char16_t c) { return c == standIns->tab || c == standIns->space; }),
-                          range.url.end());
+          eraseStandIns(range.url);
+          eraseStandIns(range.alt);
         }
       }
       normalizeListMetadata(result.blockRanges);

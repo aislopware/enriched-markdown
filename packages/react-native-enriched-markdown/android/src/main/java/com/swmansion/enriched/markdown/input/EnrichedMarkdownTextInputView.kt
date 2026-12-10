@@ -53,13 +53,18 @@ import com.swmansion.enriched.markdown.input.layout.InputMeasurementStore
 import com.swmansion.enriched.markdown.input.model.BlockRange
 import com.swmansion.enriched.markdown.input.model.BlockType
 import com.swmansion.enriched.markdown.input.model.FormattingRange
+import com.swmansion.enriched.markdown.input.model.IMAGE_PLACEHOLDER
 import com.swmansion.enriched.markdown.input.model.InputFormatterStyle
 import com.swmansion.enriched.markdown.input.model.StyleType
+import com.swmansion.enriched.markdown.input.spans.InputImage
+import com.swmansion.enriched.markdown.input.spans.InputImageLoader
+import com.swmansion.enriched.markdown.input.spans.InputImageSpan
 import com.swmansion.enriched.markdown.input.spans.applyBodyLineHeightSpan
 import com.swmansion.enriched.markdown.input.spans.bodyLineMinimumFontMetrics
 import com.swmansion.enriched.markdown.input.toolbar.InputContextMenu
 import com.swmansion.enriched.markdown.utils.common.LinkRegexConfig
 import com.swmansion.enriched.markdown.utils.input.AutoCapitalizeUtils
+import com.swmansion.enriched.markdown.utils.text.view.repaintSpan
 import kotlin.math.ceil
 
 class EnrichedMarkdownTextInputView(
@@ -71,7 +76,8 @@ class EnrichedMarkdownTextInputView(
 
   val formattingStore = FormattingStore()
   val blockStore = BlockStore()
-  val formatter = InputFormatter(resources.displayMetrics.density)
+  private val imageLoader = InputImageLoader(context, ::repaintImage)
+  val formatter = InputFormatter(resources.displayMetrics.density, imageLoader)
   val pendingStyles = mutableSetOf<StyleType>()
   val pendingStyleRemovals = mutableSetOf<StyleType>()
 
@@ -261,43 +267,52 @@ class EnrichedMarkdownTextInputView(
     if (keyCode == KeyEvent.KEYCODE_DEL && deleteLinkBeforeCursor()) {
       return true
     }
-    if (handleListKey(keyCode, event)) {
+    if (handleBlockKey(keyCode, event)) {
       return true
     }
     return super.onKeyDown(keyCode, event)
   }
 
   /**
-   * Hardware-keyboard list editing: Tab indents the current item, Shift+Tab outdents,
-   * and Backspace at the start of an item (or on an empty/ZWSP-anchored item) outdents,
-   * then un-lists at depth 0. Only fires on a list line; returns true when handled.
+   * Hardware-keyboard block editing: Tab indents a list item, Shift+Tab outdents it,
+   * and Backspace at the start of a list item or quote line (or on its empty,
+   * ZWSP-anchored line) outdents the item, un-lists it at depth 0, or ends the quote.
+   * Returns true when handled.
    */
-  private fun handleListKey(
+  private fun handleBlockKey(
     keyCode: Int,
     event: KeyEvent?,
   ): Boolean {
-    val listBlock = listBlockAtCursor() ?: return false
-    val depth = listBlock.level
+    val block = blockOnParagraphAt(selectionStart)?.takeIf { it.type in BlockType.LINE_ANCHORED } ?: return false
+    val isListItem = block.type in BlockType.LIST_ITEMS
     when (keyCode) {
       KeyEvent.KEYCODE_TAB -> {
+        if (!isListItem) return false
         if (event?.isShiftPressed == true) outdentList() else indentList()
         return true
       }
 
       KeyEvent.KEYCODE_DEL -> {
-        if (selectionStart == selectionEnd) {
-          val editable = text ?: return false
-          val ls = blockCoordinator.lineStartOf(editable, selectionStart)
-          val le = blockCoordinator.lineEndOf(editable, selectionStart)
-          val content = editable.subSequence(ls, le).toString()
-          if (selectionStart == ls || content.isEmpty() || content == ZWSP.toString()) {
-            if (depth > 0) outdentList() else toggleListType(listBlock.type)
-            return true
+        if (caretAtLineStart()) {
+          when {
+            !isListItem -> toggleBlockquote()
+            block.level > 0 -> outdentList()
+            else -> toggleListType(block.type)
           }
+          return true
         }
       }
     }
     return false
+  }
+
+  /** Whether the caret is collapsed at its line's start, or right after an empty line's ZWSP anchor. */
+  private fun caretAtLineStart(): Boolean {
+    val editable = text ?: return false
+    if (selectionStart != selectionEnd) return false
+    val ls = blockCoordinator.lineStartOf(editable, selectionStart)
+    val le = blockCoordinator.lineEndOf(editable, selectionStart)
+    return selectionStart == ls || (le - ls == 1 && editable[ls] == ZWSP)
   }
 
   // Prevents TextView from deferring its internal layout when a Fabric
@@ -515,8 +530,7 @@ class EnrichedMarkdownTextInputView(
   ) {
     if (selStart == selEnd) return
     for (style in StyleType.entries) {
-      if (style == StyleType.LINK) continue
-      if (formattingStore.isStyleActive(style, selStart)) {
+      if (style.inheritsTypedText && formattingStore.isStyleActive(style, selStart)) {
         pendingStyles.add(style)
       }
     }
@@ -533,7 +547,7 @@ class EnrichedMarkdownTextInputView(
     deletedLength: Int,
     insertedLength: Int,
   ) {
-    formattingStore.adjustForEdit(editStart, deletedLength, insertedLength)
+    formattingStore.adjustForEdit(editStart, deletedLength, insertedLength, text ?: "")
     blockStore.adjustForEdit(editStart, deletedLength, insertedLength)
     editPipeline.pruneOrphanedAnchors()
     text?.let { blockStore.normalizeToLineBounds(it) }
@@ -673,11 +687,6 @@ class EnrichedMarkdownTextInputView(
     }
   }
 
-  private fun listBlockAtCursor(): BlockRange? {
-    val editable = text ?: return null
-    return blockCoordinator.listBlockAtPosition(editable, selectionStart)
-  }
-
   fun listStateAtCursor(type: BlockType): Pair<Boolean, Int> {
     val editable = text ?: return false to 0
     return blockCoordinator.listStateAtPosition(editable, selectionStart, type)
@@ -687,10 +696,15 @@ class EnrichedMarkdownTextInputView(
 
   fun toggleOrderedList() = toggleListType(BlockType.ORDERED_LIST_ITEM)
 
+  fun toggleBlockquote() = toggleBlockType(BlockType.BLOCKQUOTE, 0)
+
+  fun blockquoteAtCursor(): Boolean = blockOnParagraphAt(selectionStart)?.type == BlockType.BLOCKQUOTE
+
   private fun toggleListType(type: BlockType) {
     val editable = text ?: return
     blockCoordinator.toggleList(editable, type, selectionStart, selectionStart, selectionEnd)
     syncEmptyListAnchor(restamp = false)
+    syncCursorSizeWithBlock()
     applyFormattingAndEmit()
   }
 
@@ -758,10 +772,10 @@ class EnrichedMarkdownTextInputView(
             val ls = blockCoordinator.lineStartOf(editable, i)
             val le = blockCoordinator.lineEndOf(editable, i)
             val onlyZwsp = le - ls == 1 && editable[ls] == ZWSP
-            val isEmptyListLine = onlyZwsp && blockCoordinator.listBlockAtLineStart(ls) != null
+            val isEmptyListLine = onlyZwsp && blockCoordinator.lineAnchoredBlockAtLineStart(ls) != null
             if (!isEmptyListLine) {
               runAsATransaction { editable.delete(i, i + 1) }
-              formattingStore.adjustForEdit(i, 1, 0)
+              formattingStore.adjustForEdit(i, 1, 0, editable)
               blockStore.adjustForEdit(i, 1, 0)
               anchorChanged = true
             } else {
@@ -799,9 +813,9 @@ class EnrichedMarkdownTextInputView(
     lineStart: Int,
   ): Boolean {
     if (blockCoordinator.lineEndOf(editable, lineStart) != lineStart) return false
-    if (blockCoordinator.listBlockAtLineStart(lineStart) == null) return false
+    if (blockCoordinator.lineAnchoredBlockAtLineStart(lineStart) == null) return false
     runAsATransaction { editable.insert(lineStart, ZWSP.toString()) }
-    formattingStore.adjustForEdit(lineStart, 0, 1)
+    formattingStore.adjustForEdit(lineStart, 0, 1, editable)
     blockStore.adjustForEdit(lineStart, 0, 1)
     blockStore.normalizeToLineBounds(editable)
     zwspAnchorCount++
@@ -853,7 +867,8 @@ class EnrichedMarkdownTextInputView(
     if (content.isNullOrEmpty()) return
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     val markdown = clipboardCoordinator.serializeFullDocument(content.toString(), content)
-    clipboard.setPrimaryClip(MarkdownClipboard.newMarkdownClip(markdown, content.toString()))
+    val plainText = clipboardCoordinator.plainTextWithImageAlts(content, 0, content.length)
+    clipboard.setPrimaryClip(MarkdownClipboard.newMarkdownClip(markdown, plainText))
   }
 
   // Copy/cut re-tag the clip with markdown and paste restores it, so formatting
@@ -876,7 +891,8 @@ class EnrichedMarkdownTextInputView(
     if (id == android.R.id.copy || id == android.R.id.cut) {
       val selStart = selectionStart
       val selEnd = selectionEnd
-      val plainText = if (selStart < selEnd) text?.substring(selStart, selEnd) else null
+      val plainText =
+        if (selStart < selEnd) text?.let { clipboardCoordinator.plainTextWithImageAlts(it, selStart, selEnd) } else null
       val markdown = markdownForSelectedRange()
       val handled = super.onTextContextMenuItem(id)
       if (handled && markdown != null && plainText != null) {
@@ -916,6 +932,7 @@ class EnrichedMarkdownTextInputView(
     val suffix = if (markdown.length > prefix.length) markdown.takeLastWhile { it == '\n' } else ""
     val core = markdown.substring(prefix.length, markdown.length - suffix.length)
     val parsed = InputParser.parseToPlainTextAndRanges(core)
+    if (parsed.formattingRanges.any { it.type == StyleType.IMAGE }) imageLoader.retryFailedImages()
     val selStart = selectionStart.coerceIn(0, editable.length)
     val selEnd = selectionEnd.coerceIn(selStart, editable.length)
 
@@ -924,9 +941,7 @@ class EnrichedMarkdownTextInputView(
 
     replaceTextInRange(selStart, selEnd, plainText) { editable ->
       for (range in parsed.formattingRanges) {
-        formattingStore.addRange(
-          FormattingRange(range.type, range.start + contentStart, range.end + contentStart, range.url),
-        )
+        formattingStore.addRange(range.withBounds(range.start + contentStart, range.end + contentStart))
       }
       for (block in parsed.blockRanges) {
         blockStore.setBlock(block.type, block.level, block.start + contentStart, block.end + contentStart, editable)
@@ -956,6 +971,7 @@ class EnrichedMarkdownTextInputView(
     val selStart = selectionStart.coerceIn(0, editable.length)
     val selEnd = selectionEnd.coerceIn(selStart, editable.length)
     blockCoordinator.toggleBlock(editable, type, level, selStart, selEnd)
+    if (type in BlockType.LINE_ANCHORED) syncEmptyListAnchor(restamp = false)
     // Resize the caret first: on an empty heading line the measured height comes
     // from the paint's text size.
     syncCursorSizeWithBlock()
@@ -1038,6 +1054,30 @@ class EnrichedMarkdownTextInputView(
     replaceTextInRange(selStart, selEnd, displayText) { editable ->
       linkCoordinator.addLink(url, selStart, linkEnd, editable)
       setSelection(linkEnd)
+    }
+  }
+
+  fun insertImageAtCursor(
+    url: String,
+    alt: String,
+  ) {
+    val editable = text ?: return
+    val selStart = minOf(selectionStart, selectionEnd).coerceIn(0, editable.length)
+    val selEnd = maxOf(selectionStart, selectionEnd).coerceIn(selStart, editable.length)
+    val imageEnd = selStart + 1
+
+    imageLoader.retryFailedImages()
+    replaceTextInRange(selStart, selEnd, IMAGE_PLACEHOLDER.toString()) {
+      formattingStore.addRange(FormattingRange(StyleType.IMAGE, selStart, imageEnd, url, alt))
+      setSelection(imageEnd)
+    }
+    syncEmptyListAnchor()
+  }
+
+  private fun repaintImage(image: InputImage) {
+    val editable = text ?: return
+    for (span in editable.getSpans(0, editable.length, InputImageSpan::class.java)) {
+      if (span.image === image) editable.repaintSpan(span)
     }
   }
 
@@ -1130,6 +1170,7 @@ class EnrichedMarkdownTextInputView(
 
   fun setValueFromJS(markdown: String) {
     val parsed = InputParser.parseToPlainTextAndRanges(markdown)
+    imageLoader.retryFailedImages()
     editSession.scoped(EditPhase.Importing) {
       formattingStore.clearAll()
       formattingStore.setRanges(parsed.formattingRanges)

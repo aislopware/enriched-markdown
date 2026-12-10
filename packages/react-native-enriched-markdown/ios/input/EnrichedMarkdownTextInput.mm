@@ -10,6 +10,7 @@
 #import "ENRMEditSession.h"
 #import "ENRMFormattingRange.h"
 #import "ENRMFormattingStore.h"
+#import "ENRMInputBlockquoteDrawer.h"
 #import "ENRMInputEventEmitter.h"
 #import "ENRMInputFormatter.h"
 #import "ENRMInputLayoutManager.h"
@@ -30,10 +31,12 @@
 #import "InputStylePropsUtils.h"
 #import "ParagraphStyleUtils.h"
 #import "PasteboardUtils.h"
+#import "RuntimeKeys.h"
 #import "SelectionColorUtils.h"
 #import "StyleConfig.h"
 #import <QuartzCore/CABase.h>
 #import <React/RCTI18nUtil.h>
+#import <objc/runtime.h>
 #if TARGET_OS_OSX
 #import <React/RCTBackedTextInputDelegate.h>
 #endif
@@ -177,6 +180,7 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
 
     _laidOutHeight = NAN;
     [self setupTextView];
+    _layoutManager.blockquoteDrawer.style = _formatterStyle;
     _editSession = [[ENRMEditSession alloc] initWithTextView:_textView];
     _typingController = [[ENRMInputTypingAttributesController alloc] initWithTextView:_textView
                                                                        formatterStyle:_formatterStyle
@@ -241,6 +245,7 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
 #endif
   inputTextView.markdownTextInput = self;
   _textView = inputTextView;
+  objc_setAssociatedObject(_textView.textContainer, kTextViewKey, _textView, OBJC_ASSOCIATION_ASSIGN);
   ENRMConfigureMarkdownTextInputTextView(_textView);
 #if !TARGET_OS_OSX
   _textView.adjustsFontForContentSizeCategory = YES;
@@ -295,7 +300,7 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
 {
   NSString *text = ENRMGetPlainText(_textView);
   if (text.length > 0) {
-    return text;
+    return [_clipboardCoordinator plainTextWithImageAltsInRange:NSMakeRange(0, text.length) ofText:text];
   }
   if (_placeholderLabel.text.length > 0) {
     return _placeholderLabel.text;
@@ -414,6 +419,7 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
       .heading = newViewProps.markdownShortcuts.heading,
       .unorderedList = newViewProps.markdownShortcuts.unorderedList,
       .orderedList = newViewProps.markdownShortcuts.orderedList,
+      .blockquote = newViewProps.markdownShortcuts.blockquote,
   };
 
 #if !TARGET_OS_OSX
@@ -591,6 +597,7 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
   if (sizeChanged) {
     ENRMSetContentSize(_textView, measuredSize);
   }
+  [self updateTrailingBlockquoteBar];
 }
 
 #pragma mark - Window attachment
@@ -743,6 +750,7 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
   [_editSession exitPhase];
   [self applyFormatting];
   [self updatePlaceholderVisibility];
+  [self updateTrailingBlockquoteBar];
 
   if (parsed.plainText.length == 0) {
     [self resetBaseTypingAttributes];
@@ -766,7 +774,7 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
 
   for (ENRMFormattingRange *range in ranges) {
     NSRange shifted = NSMakeRange(range.range.location + editLocation, range.range.length);
-    [_formattingStore addRange:[ENRMFormattingRange rangeWithType:range.type range:shifted url:range.url]];
+    [_formattingStore addRange:[range rangeMovedTo:shifted]];
   }
 
   for (ENRMBlockRange *block in blockRanges) {
@@ -838,7 +846,7 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
       [NSMutableArray arrayWithCapacity:parsed.formattingRanges.count];
   for (ENRMFormattingRange *range in parsed.formattingRanges) {
     NSRange shifted = NSMakeRange(range.range.location + lead, range.range.length);
-    [formattingRanges addObject:[ENRMFormattingRange rangeWithType:range.type range:shifted url:range.url]];
+    [formattingRanges addObject:[range rangeMovedTo:shifted]];
   }
   NSMutableArray<ENRMBlockRange *> *blockRanges = [NSMutableArray arrayWithCapacity:parsed.blockRanges.count];
   for (ENRMBlockRange *block in parsed.blockRanges) {
@@ -1081,6 +1089,11 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
   [self toggleBlockType:ENRMInputBlockTypeOrderedListItem level:0];
 }
 
+- (void)toggleBlockquote
+{
+  [self toggleBlockType:ENRMInputBlockTypeBlockquote level:0];
+}
+
 - (void)indentList
 {
   [self changeListDepthBy:1];
@@ -1120,6 +1133,11 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
 - (nullable ENRMBlockRange *)blockForParagraphAtPosition:(NSUInteger)position
 {
   return [_blockCoordinator blockAtPosition:position inText:_textView.textStorage.string];
+}
+
+- (nullable ENRMBlockRange *)blockForCursorParagraph
+{
+  return [self blockForParagraphAtPosition:_textView.selectedRange.location];
 }
 
 - (BOOL)listStateOfType:(ENRMInputBlockType)type forCursorParagraphDepth:(nullable NSInteger *)outDepth
@@ -1168,76 +1186,51 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
   return [[text substringWithRange:paragraph] isEqualToString:@"\n"];
 }
 
-/// Intercepts Tab (indent) and Backspace at a bullet item's start (outdent, then
-/// un-list at depth 0). Returns YES when handled, suppressing the default edit.
+/// Intercepts Tab on a list item (indent) and Backspace at the start of a list
+/// item or quote line. Returns YES when handled, suppressing the default edit.
 /// Keyed off the caret's own paragraph (NSMaxRange(range)), not range.location —
 /// a backspace at a line start targets the previous line's newline, and using the
-/// caret's line lets the next Backspace after un-listing fall through to a merge.
-- (BOOL)handleListKeyForReplacementRange:(NSRange)range replacementText:(NSString *)text
+/// caret's line lets the next Backspace after leaving the block fall through to a merge.
+- (BOOL)handleBlockKeyForReplacementRange:(NSRange)range replacementText:(NSString *)text
 {
   NSUInteger caret = NSMaxRange(range);
-  NSInteger depth;
-  if (![self listStateForParagraphAtPosition:caret depth:&depth]) {
-    return NO;
-  }
-
-  // Tab indents the current item.
   if ([text isEqualToString:@"\t"]) {
+    if ([self listBlockForParagraphAtPosition:caret] == nil) {
+      return NO;
+    }
     [self indentList];
     return YES;
   }
-
-  // Backspace at the very start of the caret's own item: outdent, or remove the
-  // marker entirely once at depth 0 (de-indenting the line to a plain paragraph).
-  if (text.length == 0 && range.length == 1) {
-    NSString *plainText = ENRMGetPlainText(_textView);
-    NSRange paragraphRange = [plainText paragraphRangeForRange:NSMakeRange(caret, 0)];
-    BOOL atItemStart = caret == paragraphRange.location;
-    if (atItemStart) {
-      if (depth > 0) {
-        [self outdentList];
-      } else {
-        ENRMBlockRange *listBlock = [self listBlockForParagraphAtPosition:caret];
-        [self toggleBlockType:listBlock != nil ? listBlock.type : ENRMInputBlockTypeUnorderedListItem level:0];
-      }
-      return YES;
-    }
-  }
-
-  return NO;
+  NSRange selection = _textView.selectedRange;
+  BOOL isBackspace = text.length == 0 && range.length == 1 && selection.length == 0 && selection.location == caret;
+  return isBackspace && [self leaveBlockAtLineStart:caret];
 }
 
-/// Backspace at the document start (caret at 0) never fires the text-change
-/// delegate — nothing precedes the caret — so the first line's bullet has to be
-/// outdented/removed here. Returns YES when handled.
-- (BOOL)handleBackspaceAtDocumentStart
+/// Backspace at the start of a list item outdents it, or un-lists it at depth 0,
+/// and at the start of a quote line it ends the quote, instead of merging the
+/// line into the one above. Returns YES when handled.
+- (BOOL)leaveBlockAtLineStart:(NSUInteger)caret
 {
-  NSRange selection = _textView.selectedRange;
-  if (selection.location != 0 || selection.length != 0) {
+  ENRMBlockRange *block = [self blockForParagraphAtPosition:caret];
+  if (block == nil || !ENRMBlockTypeIsIndented(block.type) ||
+      [ENRMGetPlainText(_textView) paragraphRangeForRange:NSMakeRange(caret, 0)].location != caret) {
     return NO;
   }
-  ENRMBlockRange *listBlock = [self listBlockForCursorParagraph];
-  if (listBlock == nil) {
-    return NO;
-  }
-  if (listBlock.level > 0) {
+  if (ENRMBlockTypeIsListItem(block.type) && block.level > 0) {
     [self outdentList];
   } else {
-    [self toggleBlockType:listBlock.type level:0];
+    [self toggleBlockType:block.type level:0];
   }
   return YES;
 }
 
-- (BOOL)listStateForParagraphAtPosition:(NSUInteger)position depth:(NSInteger *)outDepth
+/// Backspace at the document start (caret at 0) never fires the text-change
+/// delegate — nothing precedes the caret — so leaving the first line's block has
+/// to happen here. Returns YES when handled.
+- (BOOL)handleBackspaceAtDocumentStart
 {
-  ENRMBlockRange *block = [_blockCoordinator listBlockAtPosition:position inText:_textView.textStorage.string];
-  if (block != nil) {
-    if (outDepth) {
-      *outDepth = block.level;
-    }
-    return YES;
-  }
-  return NO;
+  NSRange selection = _textView.selectedRange;
+  return selection.location == 0 && selection.length == 0 && [self leaveBlockAtLineStart:0];
 }
 
 /// Drives the layout manager's empty-line bullet: an empty bullet line has no
@@ -1248,6 +1241,7 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
 /// avoiding layout churn that jitters the edit menu.
 - (void)updateEmptyBulletMarker
 {
+  [self updateTrailingBlockquoteBar];
   NSString *text = ENRMGetPlainText(_textView);
   NSRange selection = _textView.selectedRange;
   BOOL show = NO;
@@ -1339,6 +1333,38 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
   [self updatePlaceholderVisibility];
 }
 
+- (void)updateTrailingBlockquoteBar
+{
+  ENRMInputBlockquoteDrawer *drawer = _layoutManager.blockquoteDrawer;
+  NSString *text = ENRMGetPlainText(_textView);
+  BOOL emptyLastLine = text.length == 0 || [text characterAtIndex:text.length - 1] == '\n';
+  ENRMBlockRange *lastBlock = emptyLastLine ? [_blockCoordinator blockAtPosition:text.length inText:text] : nil;
+  BOOL show = lastBlock != nil && lastBlock.type == ENRMInputBlockTypeBlockquote;
+  if (!show && !drawer.trailingQuote) {
+    return;
+  }
+  drawer.trailingQuote = show;
+  drawer.trailingQuoteRTL = [self emptyListLineIsRTL];
+#if TARGET_OS_OSX
+  ENRMSetNeedsDisplay(_textView);
+#else
+  if (show && text.length > 0) {
+    [_layoutManager ensureLayoutForTextContainer:_textView.textContainer];
+  }
+  if (show && text.length > 0 && _layoutManager.extraLineFragmentTextContainer != nil) {
+    [drawer showTrailingQuoteInTextView:_textView
+                          textContainer:_layoutManager.extraLineFragmentTextContainer
+                               lineRect:_layoutManager.extraLineFragmentRect];
+  } else {
+    [drawer hideTrailingQuote];
+  }
+  // With text the overlay draws the bar; only the empty editor draws it in the text view.
+  if (text.length == 0) {
+    ENRMSetNeedsDisplay(_textView);
+  }
+#endif
+}
+
 /// Writing direction the empty list line resolves to, for mirroring its marker.
 /// An empty line has no strong character, so Auto and FirstStrong fall back the
 /// same way the formatter's direction pass would.
@@ -1391,6 +1417,13 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
                                                             range:linkRange
                                                               url:[_linkCoordinator sanitizeURL:url]];
   [self replaceSelectedTextWith:displayText formattingRanges:@[ range ]];
+}
+
+- (void)insertImage:(NSString *)url alt:(NSString *)alt
+{
+  ENRMFormattingRange *image = [ENRMFormattingRange imageRangeAtLocation:0 url:url alt:alt];
+  [self replaceSelectedTextWith:[NSString stringWithCharacters:&kENRMImagePlaceholder length:1]
+               formattingRanges:@[ image ]];
 }
 
 - (void)insertText:(NSString *)text
@@ -1473,6 +1506,12 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
   return [_clipboardCoordinator serializeSelectedRange:_textView.selectedRange inText:ENRMGetPlainText(_textView)];
 }
 
+- (NSString *)plainTextForSelectedRange
+{
+  return [_clipboardCoordinator plainTextWithImageAltsInRange:_textView.selectedRange
+                                                       ofText:ENRMGetPlainText(_textView)];
+}
+
 - (void)copyToClipboard
 {
   NSString *plainText = ENRMGetPlainText(_textView);
@@ -1481,7 +1520,8 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
   }
   NSString *markdown = [_clipboardCoordinator serializeFullDocument:plainText];
   NSMutableDictionary *items = [NSMutableDictionary dictionary];
-  items[kUTIPlainText] = plainText;
+  items[kUTIPlainText] = [_clipboardCoordinator plainTextWithImageAltsInRange:NSMakeRange(0, plainText.length)
+                                                                       ofText:plainText];
   if (markdown.length > 0) {
     items[kENRMMarkdownPasteboardType] = markdown;
   }
@@ -1812,7 +1852,7 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
 
 #if !TARGET_OS_OSX
   if (newLength == 0) {
-    if ([self headingLevelForCursorParagraph] > 0 || [self listBlockForCursorParagraph] != nil) {
+    if (ENRMBlockTypePersistsWhenEmpty([self blockForCursorParagraph].type)) {
       [_typingController syncWithCursorBlock];
     } else {
       [self resetBaseTypingAttributes];
@@ -1830,7 +1870,7 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
     [_typingController syncWithCursorBlock];
   }
 
-  if ([self listBlockForCursorParagraph] != nil) {
+  if (ENRMBlockTypeIsIndented([self blockForCursorParagraph].type)) {
     [_typingController syncWithCursorBlock];
   } else if (_textView.typingAttributes[NSParagraphStyleAttributeName] != nil) {
     [_typingController clearListParagraphStyle];
@@ -1850,6 +1890,16 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
 }
 
 #pragma mark - Text view delegate
+
+- (void)stripAttachmentTypingAttribute
+{
+  if (_textView.typingAttributes[NSAttachmentAttributeName] == nil) {
+    return;
+  }
+  NSMutableDictionary *attrs = [_textView.typingAttributes mutableCopy];
+  [attrs removeObjectForKey:NSAttachmentAttributeName];
+  _textView.typingAttributes = attrs;
+}
 
 #if !TARGET_OS_OSX
 
@@ -1883,6 +1933,7 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
 - (void)manageSelectionBasedChanges
 {
   [self stripLinkTypingAttributes];
+  [self stripAttachmentTypingAttribute];
 
   if (_textView.selectedRange.length == 0 && _editSession.phase == ENRMEditPhaseIdle) {
     NSString *text = ENRMGetPlainText(_textView);
@@ -1891,7 +1942,7 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
       NSString *paragraphText = [text substringWithRange:paragraphRange];
       BOOL isEmpty = paragraphText.length == 0 || [paragraphText isEqualToString:@"\n"];
       if (isEmpty) {
-        if ([self headingLevelForCursorParagraph] > 0 || [self listBlockForCursorParagraph] != nil) {
+        if (ENRMBlockTypePersistsWhenEmpty([self blockForCursorParagraph].type)) {
           [_typingController syncWithCursorBlock];
         } else {
           NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
@@ -1910,7 +1961,7 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
   if ([self deleteLinkForReplacementRange:range replacementText:text]) {
     return NO;
   }
-  if ([self handleListKeyForReplacementRange:range replacementText:text]) {
+  if ([self handleBlockKeyForReplacementRange:range replacementText:text]) {
     return NO;
   }
   _preEditSelectedRange = _lastSelectedRange;
@@ -1919,6 +1970,7 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
   _preEditReplacedNewline = [self replacedRangeTouchesNewline:range];
   [_editSession enterPhase:ENRMEditPhaseProcessing];
   [self stripLinkTypingAttributes];
+  [self stripAttachmentTypingAttribute];
   return YES;
 }
 
@@ -2090,6 +2142,9 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
   if ([self deleteLinkForReplacementRange:range replacementText:text]) {
     return nil;
   }
+  if ([self handleBlockKeyForReplacementRange:range replacementText:text]) {
+    return nil;
+  }
   _preEditSelectedRange = _lastSelectedRange;
   // Capture the same pre-edit block state the iOS path does — otherwise these
   // ivars carry stale values from a previous edit into reconcileBlockContinuation.
@@ -2097,6 +2152,7 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
   _preEditParagraphWasEmpty = [self preEditParagraphWasEmpty:range];
   _preEditReplacedNewline = [self replacedRangeTouchesNewline:range];
   [_editSession enterPhase:ENRMEditPhaseProcessing];
+  [self stripAttachmentTypingAttribute];
   return text;
 }
 
@@ -2139,6 +2195,7 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
   if (selectionMoved) {
     [_typingController resetForSelectionChange];
   }
+  [self stripAttachmentTypingAttribute];
 
   [_inputEventEmitter emitOnChangeSelection];
   [self updateActiveMention];
@@ -2151,7 +2208,7 @@ static const NSTimeInterval kENRMAtomicSnapPollInterval = 0.1;
 
 - (BOOL)textInputShouldHandleDeleteBackward:(id<RCTBackedTextInputViewProtocol>)sender
 {
-  return YES;
+  return ![self handleBackspaceAtDocumentStart];
 }
 
 - (BOOL)textInputShouldHandleDeleteForward:(id<RCTBackedTextInputViewProtocol>)sender

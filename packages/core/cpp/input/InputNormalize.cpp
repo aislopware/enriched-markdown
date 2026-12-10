@@ -27,6 +27,10 @@ std::vector<FormattingRange> normalizeFormattingRanges(std::vector<FormattingRan
     if (range.end <= range.start) {
       continue;
     }
+    if (range.type == StyleType::Image) {
+      merged.push_back(std::move(range));
+      continue;
+    }
     const bool isLink = range.type == StyleType::Link;
     const size_t *open = nullptr;
     if (isLink) {
@@ -66,9 +70,12 @@ bool isHeading(BlockType type) {
 // item holding a heading), so the list's numbering and nesting survive.
 int blockPriority(BlockType type) {
   if (isListItem(type)) {
+    return 3;
+  }
+  if (isHeading(type)) {
     return 2;
   }
-  return isHeading(type) ? 1 : 0;
+  return type == BlockType::Blockquote ? 1 : 0;
 }
 
 } // namespace
