@@ -1,6 +1,6 @@
 {
   "name": "react-native-enriched-markdown",
-  "version": "1.2.0-oni.36",
+  "version": "1.2.0-oni.37",
   "description": "Markdown-based Rich Text solution for React Native",
   "main": "./lib/module/index.web.js",
   "module": "./lib/module/index.web.js",
