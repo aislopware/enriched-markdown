@@ -14,14 +14,12 @@ import kotlin.math.min
 /** Marks inline code; [TextBackgroundDrawer] draws its background from the text's layout. */
 class CodeBackgroundSpan(
   private val styleConfig: StyleConfig,
+  density: Float = 1f,
 ) {
   companion object {
-    private const val CORNER_RADIUS = 6.0f
+    private const val CORNER_RADIUS_DP = 4.0f
+    private const val PADDING_H_DP = 2.0f
     private const val BORDER_WIDTH = 1.0f
-    private const val R = CORNER_RADIUS
-    private val ROUND_BOTH = floatArrayOf(R, R, R, R, R, R, R, R)
-    private val ROUND_LEFT = floatArrayOf(R, R, 0f, 0f, 0f, 0f, R, R)
-    private val ROUND_RIGHT = floatArrayOf(0f, 0f, R, R, R, R, 0f, 0f)
     private val ROUND_NONE = FloatArray(8)
 
     private val sharedBackgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -33,6 +31,12 @@ class CodeBackgroundSpan(
         strokeCap = Paint.Cap.ROUND
       }
   }
+
+  private val cornerRadius = CORNER_RADIUS_DP * density
+  private val paddingH = PADDING_H_DP * density
+  private val roundBoth = FloatArray(8) { cornerRadius }
+  private val roundLeft = floatArrayOf(cornerRadius, cornerRadius, 0f, 0f, 0f, 0f, cornerRadius, cornerRadius)
+  private val roundRight = floatArrayOf(0f, 0f, cornerRadius, cornerRadius, cornerRadius, cornerRadius, 0f, 0f)
 
   // Reusable drawing objects per instance
   private val rect = RectF()
@@ -82,8 +86,14 @@ class CodeBackgroundSpan(
       // The sides between the pieces of a mixed-direction range are closed.
       val extents = drawer.extents(layout, line, lineStart, lineEnd, rangeStart, rangeEnd)
       for (i in extents.indices step 2) {
-        rect.set(extents[i], top.toFloat(), extents[i + 1], bottom.toFloat())
-        drawShapes(canvas, closedLeft || i > 0, closedRight || i + 2 < extents.size)
+        val pieceClosedLeft = closedLeft || i > 0
+        val pieceClosedRight = closedRight || i + 2 < extents.size
+        // Closed outer ends stand paddingH off the text, within the line.
+        val boxLeft = if (closedLeft && i == 0) max(0f, extents[i] - paddingH) else extents[i]
+        val boxRight =
+          if (closedRight && i + 2 >= extents.size) min(layout.width.toFloat(), extents[i + 1] + paddingH) else extents[i + 1]
+        rect.set(boxLeft, top.toFloat(), boxRight, bottom.toFloat())
+        drawShapes(canvas, pieceClosedLeft, pieceClosedRight)
       }
     }
 
@@ -129,7 +139,7 @@ class CodeBackgroundSpan(
     closedLeft: Boolean,
     closedRight: Boolean,
   ) {
-    val r = CORNER_RADIUS
+    val r = cornerRadius
     path.reset()
 
     if (closedLeft) {
@@ -159,9 +169,9 @@ class CodeBackgroundSpan(
     closedLeft: Boolean,
     closedRight: Boolean,
   ) = when {
-    closedLeft && closedRight -> ROUND_BOTH
-    closedLeft -> ROUND_LEFT
-    closedRight -> ROUND_RIGHT
+    closedLeft && closedRight -> roundBoth
+    closedLeft -> roundLeft
+    closedRight -> roundRight
     else -> ROUND_NONE
   }
 
