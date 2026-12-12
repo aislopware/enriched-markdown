@@ -82,11 +82,12 @@ class TextBackgroundDrawerTest {
     start: Int,
     end: Int,
     rect: RectF,
+    padding: Float = 0f,
   ) {
     val a = layout.getPrimaryHorizontal(start)
     val b = layout.getPrimaryHorizontal(end)
-    assertEquals(minOf(a, b), rect.left, 0.5f)
-    assertEquals(maxOf(a, b), rect.right, 0.5f)
+    assertEquals(maxOf(0f, minOf(a, b) - padding), rect.left, 0.5f)
+    assertEquals(minOf(layout.width.toFloat(), maxOf(a, b) + padding), rect.right, 0.5f)
   }
 
   @Test
@@ -95,18 +96,18 @@ class TextBackgroundDrawerTest {
     val layout = layout(text)
     val fills = draw(layout)
     assertEquals(1, fills.size)
-    assertCovers(layout, 5, 12, fills[0])
+    assertCovers(layout, 5, 12, fills[0], padding = 2f)
   }
 
   @Test
   fun aCenteredOrRightToLeftLineKeepsItUnderItsGlyphs() {
     val centered = layout(withCode("Call fetch() and wait", 5, 12), alignment = Layout.Alignment.ALIGN_CENTER)
     val fills = draw(centered)
-    assertCovers(centered, 5, 12, fills.single())
+    assertCovers(centered, 5, 12, fills.single(), padding = 2f)
     assertTrue(fills.single().left > 200f)
 
     val rightToLeft = layout(withCode("שלום fetch() עולם", 5, 12), rightToLeft = true)
-    assertCovers(rightToLeft, 5, 12, draw(rightToLeft).single())
+    assertCovers(rightToLeft, 5, 12, draw(rightToLeft).single(), padding = 2f)
   }
 
   // Right to left, "def" sits at the right end of "abc def" and "שלום" left of it, past "abc".
@@ -129,10 +130,10 @@ class TextBackgroundDrawerTest {
     assertTrue(last > first)
     val fills = draw(layout)
     assertEquals(last - first + 1, fills.size)
-    assertEquals(layout.getPrimaryHorizontal(10), fills.first().left, 0.5f)
+    assertEquals(maxOf(0f, layout.getPrimaryHorizontal(10) - 2f), fills.first().left, 0.5f)
     assertEquals(layout.getLineRight(first), fills.first().right, 0.5f)
     assertEquals(layout.getPrimaryHorizontal(layout.getLineStart(last)), fills.last().left, 0.5f)
-    assertEquals(layout.getPrimaryHorizontal(24), fills.last().right, 0.5f)
+    assertEquals(minOf(layout.width.toFloat(), layout.getPrimaryHorizontal(24) + 2f), fills.last().right, 0.5f)
   }
 
   // The layout's selection pads a range that ends at a soft wrap out to the edge.
@@ -157,8 +158,14 @@ class TextBackgroundDrawerTest {
       assertTrue(fills.size > 1)
       fills.forEachIndexed { line, fill ->
         val glyphs = glyphBounds(layout, line)
-        assertEquals("rtl=$rightToLeft line $line", glyphs.left, fill.left, 0.5f)
-        assertEquals("rtl=$rightToLeft line $line", glyphs.right, fill.right, 0.5f)
+        val isFirst = line == 0
+        val isLast = line == fills.lastIndex
+        val closedLeft = if (rightToLeft) isLast else isFirst
+        val closedRight = if (rightToLeft) isFirst else isLast
+        val expectedLeft = if (closedLeft) maxOf(0f, glyphs.left - 2f) else glyphs.left
+        val expectedRight = if (closedRight) minOf(layout.width.toFloat(), glyphs.right + 2f) else glyphs.right
+        assertEquals("rtl=$rightToLeft line $line", expectedLeft, fill.left, 0.5f)
+        assertEquals("rtl=$rightToLeft line $line", expectedRight, fill.right, 0.5f)
       }
     }
   }
@@ -196,7 +203,7 @@ class TextBackgroundDrawerTest {
     val recorder = Recorder()
     TextBackgroundDrawer().draw(recorder, view)
     val fill = recorder.fills.single()
-    assertEquals(30f + view.layout.getPrimaryHorizontal(5), fill.left, 0.5f)
+    assertEquals(30f + maxOf(0f, view.layout.getPrimaryHorizontal(5) - 2f), fill.left, 0.5f)
     assertEquals(20f + view.layout.getLineTop(0), fill.top, 0.5f)
   }
 
@@ -305,17 +312,17 @@ class TextBackgroundDrawerTest {
     text.setSpan(box, 3, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     val layout = DynamicLayout.Builder.obtain(text, paint, 1600).build()
     val drawer = TextBackgroundDrawer()
-    assertCovers(layout, 5, 12, draw(layout, drawer).single())
+    assertCovers(layout, 5, 12, draw(layout, drawer).single(), padding = 2f)
 
     // The element before the code widens in place: the layout reflows the line, whose text is the same.
     box.width = 200
     text.setSpan(box, 3, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     TextBackgroundDrawer.noteReflow()
-    assertCovers(layout, 5, 12, draw(layout, drawer).single())
+    assertCovers(layout, 5, 12, draw(layout, drawer).single(), padding = 2f)
 
     // The text before the code changes width but not length: positions on its line are found again.
     text.replace(0, 2, "WW")
     drawer.invalidateFrom(0)
-    assertCovers(layout, 5, 12, draw(layout, drawer).single())
+    assertCovers(layout, 5, 12, draw(layout, drawer).single(), padding = 2f)
   }
 }
