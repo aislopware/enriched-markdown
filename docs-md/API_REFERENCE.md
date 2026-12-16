@@ -241,11 +241,11 @@ When `false`, the checkbox renders its markdown state read-only and the tap is *
 
 Callback when code is copied from a fenced code block, via the header copy button, the long-press context-menu **Copy** action, or the VoiceOver copy action. Receives `code` (the copied code) and `language` (the fence language, or `""` if none). Does not fire for **Copy as Markdown**.
 
-Only fires when `flavor="github"` — the copy button is part of the GitHub flavor's code block renderer.
+On iOS, Android and macOS it only fires when `flavor="github"` — the copy button is part of the GitHub flavor's code block renderer. On web every code block has the header copy button, the only thing that fires the callback there. It fires even when the browser refuses the clipboard write (outside a secure context).
 
 | Type                                  | Default Value | Platform         |
 | ------------------------------------- | ------------- | ---------------- |
-| `(event: CopyPressEvent) => void`     | -             | Both, macOS      |
+| `(event: CopyPressEvent) => void`     | -             | Both, macOS, Web |
 
 **Example:**
 
@@ -347,11 +347,11 @@ Works in both flavors: `flavor="github"` fires on the container-based code block
 
 ### `enableCodeBlockWrapToggle`
 
-Shows a line wrap toggle next to the copy button in each fenced code block header (`flavor="github"`); set it to `false` to hide the toggle. Blocks start unwrapped and scroll horizontally; tapping the toggle wraps that block's lines at the block width, and tapping again goes back to scrolling. The state belongs to the block's position in the document: it survives streaming appends and resets when the markdown is replaced rather than appended to. The toggle's spoken labels come from [`accessibilityLabels.codeBlock`](#accessibilitylabels). macOS accepts the prop but shows no toggle.
+Shows a line wrap toggle next to the copy button in each fenced code block header (`flavor="github"`). Set it to `false` to hide the toggle. Blocks start unwrapped and scroll horizontally. Tapping the toggle wraps that block's lines at the block width, and tapping again goes back to scrolling. The state belongs to the block's position in the document: it survives streaming appends and resets when the markdown is replaced rather than appended to. The toggle's spoken labels come from [`accessibilityLabels.codeBlock`](#accessibilitylabels). On web every fenced code block has the toggle, whatever the flavor. macOS accepts the prop but shows no toggle.
 
-| Type      | Default Value | Platform     |
-| --------- | ------------- | ------------ |
-| `boolean` | `true`        | iOS, Android |
+| Type      | Default Value | Platform          |
+| --------- | ------------- | ----------------- |
+| `boolean` | `true`        | iOS, Android, Web |
 
 ### `enableBlockContextMenu`
 
@@ -633,8 +633,8 @@ An unterminated block-math (`$$`) block is always withheld until its closing `$$
 
 Controls how newly arrived content appears while `streaming` is `true`. Reduce Motion turns it off.
 
-- **`'fade'`** (default): each new word fades in over its own 200 ms; new blocks and table rows fade in, and blocks drawn by `renderers` grow into place. `{ type: 'fade', duration }` sets the text's time in milliseconds; blocks and table rows keep a 200 ms fade.
-- **`'gradient'`**: the last 20 characters run from their own color to transparent, following the end of the text. `{ type: 'gradient', length, startColor, endColor }` sets how many characters it covers and its colors.
+- **`'fade'`** (default): each new word fades in over its own 200 ms; new blocks and table rows fade in, and blocks drawn by `renderers` grow into place. `{ type: 'fade', duration }` sets the time in milliseconds for text and the objects in it (images, inline math, `---` rules, link icons and pills). Blocks and table rows keep a 200 ms fade.
+- **`'gradient'`**: the last 20 characters run from their own color to transparent, following the end of the text. Images, inline math, `---` rules, link icons and pills fade in over 200 ms instead. `{ type: 'gradient', length, startColor, endColor }` sets how many characters it covers and its colors.
 - **`'none'`**: new content appears at once, as with a `duration` or `length` of 0.
 
 #### `smooth`
@@ -874,11 +874,11 @@ type AdmonitionTitles = Partial<Record<AdmonitionType, string>>;
 
 ### `accessibilityLabels`
 
-Translates every string spoken by VoiceOver (iOS) and TalkBack (Android) when navigating the rendered markdown. All fields are optional; omitted fields fall back to the English defaults defined in `accessibilityLabelDefaults.ts`. See the [Accessibility guide](ACCESSIBILITY.md#translating-announcements--accessibilitylabels) for the full defaults table and placeholder syntax.
+Translates every string spoken by VoiceOver (iOS) and TalkBack (Android) when navigating the rendered markdown. All fields are optional. Omitted fields fall back to the English defaults defined in `accessibilityLabelDefaults.ts`. On web only the `codeBlock` group applies, where it labels the [line wrap toggle](#enablecodeblockwraptoggle). See the [Accessibility guide](ACCESSIBILITY.md#translating-announcements--accessibilitylabels) for the full defaults table and placeholder syntax.
 
-| Type                  | Default Value                | Platform        |
-| --------------------- | ---------------------------- | --------------- |
-| `AccessibilityLabels` | English strings (see guide)  | iOS, Android    |
+| Type                  | Default Value                | Platform          |
+| --------------------- | ---------------------------- | ----------------- |
+| `AccessibilityLabels` | English strings (see guide)  | iOS, Android, Web |
 
 **`AccessibilityLabels` shape:**
 
@@ -900,7 +900,7 @@ interface AccessibilityLabels {
   math?: {
     equation?: string;             // "Math: {speech}"
   };
-  codeBlock?: {                    // enableCodeBlockWrapToggle
+  codeBlock?: {                    // enableCodeBlockWrapToggle, also on web
     wrap?: string;                 // "Wrap lines"
     unwrap?: string;               // "Disable line wrap"
   };

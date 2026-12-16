@@ -1,5 +1,7 @@
+#include "../highlight/CodeBlockLanguages.hpp"
 #include "../input/MarkdownInput.hpp"
 #include "../parser/MD4CParser.hpp"
+#include "../parser/StreamingFilter.hpp"
 #include "ASTSerializer.hpp"
 #include <cstdint>
 #include <string>
@@ -189,6 +191,24 @@ const char *parseMarkdown(const char *markdown, int underline, int latexMath, in
   auto root = parser.parse(std::string(markdown), flags);
   g_resultBuffer = Markdown::ASTSerializer::serialize(*root);
   return g_resultBuffer.c_str();
+}
+
+/**
+ * Whether streamed `markdown` ends inside a fenced code block whose closing
+ * fence has not arrived: the block native renderers leave unhighlighted
+ * (Markdown::renderableMarkdownForStreaming).
+ */
+int endsInsideOpenCodeFence(const char *markdown, int latexMath) {
+  if (!markdown) {
+    return 0;
+  }
+  return Markdown::renderableMarkdownForStreaming(markdown, {}, latexMath != 0).endsInsideOpenCodeFence ? 1 : 0;
+}
+
+const char *displayLanguageName(const char *language) {
+  static std::string name;
+  name = language ? Markdown::displayNameForLanguage(language) : "";
+  return name.c_str();
 }
 
 } // extern "C"

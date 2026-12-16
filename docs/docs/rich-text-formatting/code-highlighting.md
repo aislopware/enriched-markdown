@@ -7,10 +7,10 @@ import SyntaxColorsSrc from '!!raw-loader!@site/src/examples/react-native/rich-t
 
 # Code-block syntax highlighting
 
-Fenced code blocks are syntax-highlighted natively via [tree-sitter](https://tree-sitter.github.io/). Highlighting is **foreground-only** - it recolors tokens and never changes text metrics, so a code block's measured height always matches its drawn height. In the React Native package it is on by default on iOS and Android with a curated set of languages, and can be trimmed or disabled to reduce binary size. The standalone iOS SDK ships it as an optional product you enable per view, and the standalone Android SDK as an optional artifact you enable with a plugin - see [iOS and Android SDKs](#ios-and-android-sdks).
+Fenced code blocks are syntax-highlighted via [tree-sitter](https://tree-sitter.github.io/). Highlighting is **foreground-only** - it recolors tokens and never changes text metrics, so a code block's measured height always matches its drawn height. In the React Native package it is on by default on iOS and Android with a curated set of languages, and can be trimmed or disabled to reduce binary size. The standalone iOS SDK ships it as an optional product you enable per view, and the standalone Android SDK as an optional artifact you enable with a plugin - see [iOS and Android SDKs](#ios-and-android-sdks).
 
 :::note
-Syntax highlighting is a native feature - it is not available on the web build, where code blocks render as plain (uncolored) monospaced text.
+The web build runs the same highlighter, compiled to WebAssembly and loaded on demand - see [Web](#web).
 :::
 
 ## Usage
@@ -26,11 +26,11 @@ def greet(name):
 
 A block with **no** language tag, or one whose grammar is not [compiled in](#supported-languages), renders as plain, uncolored code - the tag is the switch.
 
-Highlighting itself is **independent of the [flavor](/react-native/guides/markdown-flavors)**: it works the same under `commonmark` and `github`. In the React Native package, only the header bar and copy button below need `flavor="github"`.
+Highlighting itself is **independent of the [flavor](/react-native/guides/markdown-flavors)**: it works the same under `commonmark` and `github`. In the React Native package, only the header bar and copy button below need `flavor="github"`, and only on iOS, Android and macOS.
 
 In the React Native package, set token colors through the `syntaxColors` map on the code-block style:
 
-<LivePreview src={SyntaxColorsSrc} unavailable unavailableReason={<>iOS and Android only - the web build renders code blocks uncolored, so <code>syntaxColors</code> has no visible effect here.</>} />
+<LivePreview src={SyntaxColorsSrc} />
 
 There are 14 token types, any of which you can color. Most of them ship with a color of their own, from a GitHub-dark palette tuned for the default `#1F2937` code background:
 
@@ -70,7 +70,7 @@ In the React Native package, under [`flavor="github"`](/react-native/guides/mark
 [`onCopyPress`](/react-native/api-reference/enriched-markdown-text#oncopypress) fires for the header button, the long-press **Copy** action, and the assistive-technology copy action. It does **not** fire for **Copy as Markdown**, which copies the code without reporting it.
 
 :::note
-Under the default `flavor="commonmark"` the whole document is drawn as a single text view, where a code block is inline text with no header - and therefore no copy button. The web build has no header or copy button either, in either flavor, so `onCopyPress` can never fire there.
+Under the default `flavor="commonmark"` the whole document is drawn as a single text view, where a code block is inline text with no header - and therefore no copy button. The web build ignores the flavor: every code block there has the header and the copy button - see [Web](#web).
 :::
 
 ## iOS and Android SDKs {#ios-and-android-sdks}
@@ -95,6 +95,17 @@ See the [iOS syntax highlighting guide](/ios/guides/syntax-highlighting) for the
 
 See the [Android code highlighting guide](/android/guides/code-highlighting) for the full setup.
 
+## Web {#web}
+
+The [web build](/react-native/guides/web-support) highlights with the same C++ highlighter, tree-sitter runtime and grammar versions as iOS and Android, compiled to WebAssembly, so a block gets the same tokens and the same `syntaxColors` on every platform. Compared with the native builds:
+
+- The grammar set is fixed at the 14 [default languages](#supported-languages), the opt-in grammars are not available, and `enableCodeHighlight` / `codeHighlightLanguages` do not apply.
+- The highlighter (about 100 KB gzipped) loads with the first code block in a [supported language](#supported-languages), and each grammar loads as its own chunk the first time a block uses it - from a few KB for JSON to about 260 KB gzipped for Bash. That takes a bundler that splits dynamic `import()` into chunks, as Vite, webpack, Rollup, Metro and esbuild with `--splitting` do; one that inlines them adds about 11 MB to your bundle. Until its grammar loads, a block renders plain. A chunk that fails to download is fetched again three times within about 10 seconds, and after that only when a block that needs it mounts or its code changes. Safari remembers a failed import of an ES module, so with a bundler that emits native ES modules (Vite, Rollup, esbuild) a failed chunk stays failed there until the page reloads. Highlighting only recolors text, so the layout does not shift when the colors arrive, but a text selection inside the block is cleared.
+- Nothing is highlighted during server rendering, where the component renders nothing until the parser loads in the browser.
+- Every code block has the header bar and copy button, whatever the flavor. The button copies the code as plain text and fires [`onCopyPress`](/react-native/api-reference/enriched-markdown-text#oncopypress). The [line wrap toggle](/react-native/api-reference/enriched-markdown-text#enablecodeblockwraptoggle) sits next to it. There is no long-press menu and no **Copy as Markdown**.
+
+See [Web support](/react-native/guides/web-support#code-highlighting-wasm) for what this asks of your bundler.
+
 
 ## Reducing binary size
 
@@ -104,7 +115,7 @@ In the React Native package, only the grammars you compile end up in your binary
 
 In the React Native package, grammars and the tree-sitter runtime are vendored and compiled into the native build for exactly the languages you select, so the binary only references compiled grammars and the build stays offline and deterministic. The heavy grammar sources are not shipped in the npm package - they are [downloaded once at install time](/react-native/guides/native-assets#install-time-native-downloads).
 
-Highlighting runs synchronously when a block is applied, with a size cap (roughly 50 KB / 2000 lines) beyond which a block falls back to plain rendering. What is cached is the compiled highlight query per grammar, not the tokens of a given block - under `flavor="github"` an unchanged block keeps its view, which is what avoids the re-work in practice. While a fence is still unclosed during [streaming](/rich-text-formatting/markdown-streaming), highlighting is deferred until the closing fence arrives.
+Highlighting runs synchronously when a block is rendered, with a size cap (roughly 50 KB / 2000 lines) beyond which a block falls back to plain rendering. On iOS and Android what is cached is the compiled highlight query per grammar, not the tokens of a given block - under `flavor="github"` an unchanged block keeps its view, which is what avoids the re-work in practice. On web a rendered block keeps its tokens until its code changes. While a fence is still unclosed during [streaming](/rich-text-formatting/markdown-streaming), highlighting is deferred until the closing fence arrives or the stream ends: on iOS and Android with `flavor="github"`, and on web when the text comes from a `stream` (web ignores the `streaming` prop).
 
 ## Reference
 

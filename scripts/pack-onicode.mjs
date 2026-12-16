@@ -84,6 +84,12 @@ try {
   delete pkg.scripts.prepare;
   delete pkg.scripts.prepack;
   delete pkg.scripts.postpack;
+  // Onicode only uses the native RN surface (plus web/parseMarkdown in tests),
+  // not the ~11 MB web-only tree-sitter WASM chunks under web-highlight/.
+  if (pkg.exports) delete pkg.exports['./web-highlight/*'];
+  if (Array.isArray(pkg.files)) {
+    pkg.files = pkg.files.filter((entry) => entry !== 'web-highlight');
+  }
   writeFileSync(
     path.join(staging, 'package.json'),
     JSON.stringify(pkg, null, 2) + '\n'
@@ -94,7 +100,7 @@ try {
       {
         repository: 'https://github.com/aislopware/enriched-markdown',
         commit: git('rev-parse', 'HEAD'),
-        upstreamCommit: '45df8ec41a48c3c2e2cfa4d95e50aa2306b48ffb',
+        upstreamCommit: '8e76e5ee4255a30789922bba39e5e18a06ab5177',
         version: pkg.version,
       },
       null,

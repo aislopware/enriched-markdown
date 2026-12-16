@@ -8,10 +8,12 @@ import type {
   TaskListItemPressEvent,
   CodeBlockPressEvent,
   LatexErrorEvent,
+  CopyPressEvent,
 } from '../types/events';
 import type { KaTeXInstance } from './katex';
 import type { ResolvedAdmonitionTitles } from '../admonitionDefaults';
 import type { LinkPillContent } from '../types/linkPill';
+import type { CodeBlockWrap } from './codeBlockWrap';
 
 export type NodeType =
   | 'Document'
@@ -95,6 +97,7 @@ export interface RendererCallbacks {
   onTaskListItemPress?: (event: TaskListItemPressEvent) => void;
   onCodeBlockPress?: (event: CodeBlockPressEvent) => void;
   onLatexError?: (event: LatexErrorEvent) => void;
+  onCopyPress?: (event: CopyPressEvent) => void;
 }
 
 export interface RenderCapabilities {
@@ -117,6 +120,8 @@ export interface RenderCapabilities {
   /** `linkPillContent` prop: per-link pill label and icon, keyed by exact URL. */
   linkPillContent?: Readonly<Record<string, LinkPillContent>>;
   spoilerOverlay: 'particles' | 'solid';
+  openCodeBlock?: ASTNode;
+  codeBlockWrap?: CodeBlockWrap;
 }
 
 export interface RendererProps {

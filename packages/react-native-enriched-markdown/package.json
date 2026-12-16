@@ -1,6 +1,6 @@
 {
   "name": "react-native-enriched-markdown",
-  "version": "1.2.0-oni.39",
+  "version": "1.2.0-oni.40",
   "description": "Markdown-based Rich Text solution for React Native",
   "main": "./lib/module/index.web.js",
   "module": "./lib/module/index.web.js",
@@ -26,12 +26,14 @@
       "default": "./lib/module/index.web.js"
     },
     "./jest": "./jest.js",
+    "./web-highlight/*": "./web-highlight/*",
     "./package.json": "./package.json"
   },
   "files": [
     "src",
     "lib",
     "entry",
+    "web-highlight",
     "android",
     "ios",
     "cpp",
